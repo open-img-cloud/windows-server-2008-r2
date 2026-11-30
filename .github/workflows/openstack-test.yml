@@ -1,0 +1,76 @@
+# Manual test of an image stored in the private vault on a real OpenStack
+# (Infomaniak Public Cloud, org-level OS_* application credential): Glance
+# upload, Nova metadata, nova get-password and an RDP logon. See
+# scripts/ci/openstack-test.sh. The image is uploaded as a private Glance
+# image of the test project and deleted with the instance; it is never a
+# workflow artifact.
+name: OpenStack test
+
+on:
+  workflow_dispatch:
+    inputs:
+      edition:
+        description: Edition
+        type: choice
+        options: [standard, datacenter]
+        default: standard
+      build:
+        description: Build folder in the vault (images/windows-server-2008-r2/<build>/)
+        type: string
+        required: true
+      region:
+        description: Infomaniak region
+        type: choice
+        options: [dc3-a, dc4-a]
+        default: dc3-a
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    concurrency:
+      group: openstack-test-${{ inputs.edition }}
+    env:
+      KEY: images/windows-server-2008-r2/${{ inputs.build }}/windows-server-2008-r2-${{ inputs.edition }}-bios.qcow2
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6
+
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq -o Acquire::Retries=5 --no-install-recommends freerdp2-x11 xvfb jq
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet boto3 python-openstackclient
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+
+      - name: Fetch the image from the vault
+        env:
+          OIC_ISO_VAULT_KEY_ID: ${{ secrets.OIC_ISO_VAULT_KEY_ID }}
+          OIC_ISO_VAULT_SECRET: ${{ secrets.OIC_ISO_VAULT_SECRET }}
+        run: |
+          python3 - "$KEY.sha256" "$RUNNER_TEMP/image.sha256" <<'PY'
+          import os, sys, boto3
+          from botocore.handlers import validate_bucket_name
+          s3 = boto3.client("s3", endpoint_url="https://s3.gva2.infomaniak.cloud", region_name="us-east-1",
+                            aws_access_key_id=os.environ["OIC_ISO_VAULT_KEY_ID"],
+                            aws_secret_access_key=os.environ["OIC_ISO_VAULT_SECRET"])
+          s3.meta.events.unregister("before-parameter-build.s3", validate_bucket_name)
+          body = s3.get_object(Bucket="c0862b7f7b6849508bbcd74fb00e7fe2:oic-iso-vault", Key=sys.argv[1])["Body"].read()
+          digest = body.decode().split()[0]
+          open(sys.argv[2], "w").write(f"{digest}  {sys.argv[1][:-len('.sha256')]}\n")
+          PY
+          python3 scripts/ci/fetch-vault.py "$RUNNER_TEMP/image.sha256" "$RUNNER_TEMP/image"
+
+      - name: Test on Infomaniak
+        env:
+          OS_AUTH_URL: ${{ secrets.OS_AUTH_URL }}
+          OS_REGION_NAME: ${{ inputs.region }}
+          OS_AUTH_TYPE: v3applicationcredential
+          OS_APPLICATION_CREDENTIAL_ID: ${{ secrets.OS_APPLICATION_CREDENTIAL_ID }}
+          OS_APPLICATION_CREDENTIAL_SECRET: ${{ secrets.OS_APPLICATION_CREDENTIAL_SECRET }}
+          OS_IDENTITY_API_VERSION: "3"
+          OS_INTERFACE: public
+        run: scripts/ci/openstack-test.sh "$RUNNER_TEMP/image/$(basename "$KEY")"
