@@ -73,6 +73,13 @@ goto :eof
 
 :stage5
 call :install kb4534310 "January 2020 monthly rollup (KB4534310), the longest step" || goto :eof
+call :next 5b
+goto :eof
+
+rem Without it, Remote Desktop speaks TLS 1.0 only, which current clients
+rem (OpenSSL 3, recent Windows) refuse before the logon.
+:stage5b
+call :install kb3080079 "TLS 1.1 and 1.2 for Remote Desktop (KB3080079)" || goto :eof
 call :next 6
 goto :eof
 
@@ -125,6 +132,12 @@ call :log "image settings"
 rem Remote Desktop, ping, no hibernation, high performance power plan.
 reg add "HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server" /v fDenyTSConnections /t REG_DWORD /d 0 /f >nul
 netsh advfirewall firewall set rule group="remote desktop" new enable=yes >nul
+rem TLS 1.1 and 1.2 for the server side of Schannel (Remote Desktop with
+rem KB3080079), set explicitly. TLS 1.0 stays on for older clients.
+for %%t in ("TLS 1.1" "TLS 1.2") do (
+  reg add "HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\%%~t\Server" /v Enabled /t REG_DWORD /d 1 /f >nul
+  reg add "HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\%%~t\Server" /v DisabledByDefault /t REG_DWORD /d 0 /f >nul
+)
 netsh advfirewall firewall add rule name="ICMPv4 echo request" protocol=icmpv4:8,any dir=in action=allow >nul
 powercfg -h off
 powercfg -setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c

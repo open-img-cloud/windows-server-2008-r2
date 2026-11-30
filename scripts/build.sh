@@ -84,7 +84,7 @@ pick() { # first file of $deps matching a glob
 setup="$repo_root/build/setup"
 rm -rf "$setup"
 mkdir -p "$setup/updates" "$setup/msi" "$setup/drivers"
-for kb in kb4490628 kb4474419 kb4536952 kb4534310; do
+for kb in kb4490628 kb4474419 kb4536952 kb4534310 kb3080079; do
   cp "$(pick "windows6.1-$kb*-x64_*.msu")" "$setup/updates/$kb.msu"
 done
 cp "$(pick 'CloudbaseInitSetup_0_9_11_x64.msi')" "$setup/msi/"

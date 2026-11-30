@@ -24,6 +24,8 @@ One compressed, sysprepped `qcow2` per build:
 - patched to **January 2020**: servicing stack (KB4490628), SHA-2 code
   signing support (KB4474419), the January 2020 servicing stack
   (KB4536952), then the January 2020 monthly rollup (KB4534310);
+- Remote Desktop over TLS 1.1 and 1.2 (KB3080079, Schannel server side
+  enabled): without it, current clients refuse the TLS 1.0 handshake;
 - PowerShell 2.0 and WinRM 2.0 (built in);
 - VirtIO drivers for 2008 R2 (storage virtio-blk and virtio-scsi, network,
   balloon, serial, RNG, pvpanic) and the QEMU guest agent (without VSS);
@@ -62,7 +64,7 @@ inside the guest, from a second CD (`OIC_SETUP`) assembled by
 2. First logon: `setup\oic\start.cmd` registers `setup\oic\setup.cmd` as a
    startup task running as SYSTEM.
 3. `setup.cmd` installs one package per boot: KB4490628, KB4474419,
-   KB4536952, KB4534310, then the QEMU guest agent and
+   KB4536952, KB4534310, KB3080079, then the QEMU guest agent and
    Cloudbase-Init, applies the image settings, cleans up and runs
    `sysprep /generalize /oobe /shutdown`.
 4. Packer waits for the VM to power off and compresses the disk.
@@ -98,7 +100,7 @@ Linux x86_64 with KVM (`/dev/kvm` writable), `qemu-system-x86_64`,
 
   | Package | Source |
   |---|---|
-  | The four updates (`windows6.1-kb*.msu`) | [Microsoft Update Catalog][catalog] (the SHA-1 is part of each file name) |
+  | The five updates (`windows6.1-kb*.msu`) | [Microsoft Update Catalog][catalog] (the SHA-1 is part of each file name) |
   | `virtio-win-0.1.221.iso` | [virtio-win archive][virtio]: its `2k8R2` drivers are used |
   | `qemu-ga-x64-100.0.0.0-3.el7ev.msi` | [QEMU guest agent archive][qga] (`qemu-ga-x64.msi` of 100.0.0, renamed): the agent proven on the Windows Server 2008 image; later agents need Windows 7 functions, which 2008 R2 has, but are not tried yet. The MSI is not signed, the pinned sha256 is the check |
   | `CloudbaseInitSetup_0_9_11_x64.msi` | [Cloudbase-Init 0.9.11][cbi]: the release proven on the Windows Server 2008 image |
