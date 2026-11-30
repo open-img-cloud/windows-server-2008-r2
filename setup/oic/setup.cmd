@@ -18,19 +18,38 @@ ping -n 31 127.0.0.1 >nul
 goto stage%STAGE%
 
 :stage1
-rem Certificates of the VirtIO drivers, installed in stage 6. The drivers
-rem chain to VeriSign Class 3 Public Primary CA - G5, which a Windows Server
-rem 2008 R2 without Internet access may not have (the root update would
-rem download it): without it the packages are seen as unsigned (0x800b010a).
-rem Same for the Thawte root of their timestamps. The publisher is trusted
-rem so that no prompt appears.
-call :log "VirtIO driver certificates"
+rem VirtIO drivers other than storage and network (balloon, serial, RNG,
+rem pvpanic, SCSI): the publisher is trusted first so that no prompt appears.
+rem The network driver waits for stage 6: with a working network, Windows
+rem Update and the time service run during the offline installs below, and
+rem wusa never returned.
+call :log "VirtIO drivers"
+rem The drivers chain to VeriSign Class 3 Public Primary CA - G5, which a
+rem Windows Server 2008 R2 without Internet access may not have (the root
+rem update would download it): without it the packages are seen as unsigned
+rem (0x800b010a). Same for the Thawte root of their timestamps.
 certutil -addstore -f Root C:\oic\verisign-g5-root.cer >nul
 call :check %errorlevel% "VeriSign G5 root" || goto :eof
 certutil -addstore -f Root C:\oic\thawte-timestamping-root.cer >nul
 call :check %errorlevel% "Thawte timestamping root" || goto :eof
-certutil -addstore -f TrustedPublisher C:\oic\redhat.cer >nul
-call :check %errorlevel% "Red Hat certificate" || goto :eof
+rem The 2k8R2 packages are signed with two Red Hat certificates (one under
+rem DigiCert, one under VeriSign G5): both are trusted, a package whose
+rem publisher is not is refused (0xE0000242, "signer is unknown").
+for %%c in (C:\oic\redhat-*.cer) do (
+  certutil -addstore -f TrustedPublisher %%c >nul || (call :fail "Red Hat certificate %%~nc" & goto :eof)
+)
+rem pnputil writes to the console only: the errors of setupapi.dev.log
+rem (ANSI) go to COM1 instead.
+for %%v in (Balloon\balloon vioserial\vioser viorng\viorng pvpanic\pvpanic vioscsi\vioscsi) do (
+  pnputil -i -a "%SRC%\drivers\%%v.inf" >nul 2>&1
+  call :log "pnputil %%v"
+)
+findstr /c:"!!!" %windir%\inf\setupapi.dev.log > COM1 2>&1
+rem A package left out of the driver store leaves its device without a
+rem driver after sysprep (no guest agent without vioser).
+findstr /c:"Failed to stage driver package" %windir%\inf\setupapi.dev.log >nul && (call :fail "a VirtIO driver package was refused, see the setupapi errors above" & goto :eof)
+rem A driver bound to a device can leave a reboot pending, which the
+rem updates below do not like (exit code 3017).
 call :next 2
 goto :eof
 
@@ -58,22 +77,9 @@ call :next 6
 goto :eof
 
 :stage6
-rem VirtIO drivers other than storage (balloon, serial, RNG, pvpanic, SCSI,
-rem network). Not before: Windows Server 2008 R2 SP1 refuses the 2k8R2
-rem packages of virtio-win 0.1.221 until SHA-2 support (KB4474419)
-rem (0xE0000242, "Driver package failed signature validation"), and with
-rem a working network, Windows Update and the time service run during the
-rem offline installs above and wusa never returns.
-call :log "VirtIO drivers"
-for %%v in (Balloon\balloon vioserial\vioser viorng\viorng pvpanic\pvpanic vioscsi\vioscsi NetKVM\netkvm) do (
-  pnputil -i -a "%SRC%\drivers\%%v.inf" >nul 2>&1
-  call :log "pnputil %%v"
-)
-rem pnputil writes to the console only: the errors of setupapi.dev.log
-rem (ANSI) go to COM1 instead. A package left out of the driver store would
-rem leave its device without a driver (no guest agent without vioser).
-findstr /c:"!!!" %windir%\inf\setupapi.dev.log > COM1 2>&1
-findstr /c:"Failed to stage driver package" %windir%\inf\setupapi.dev.log >nul && (call :fail "a VirtIO driver package was refused, see the setupapi errors above" & goto :eof)
+call :log "VirtIO network driver"
+pnputil -i -a "%SRC%\drivers\NetKVM\netkvm.inf" >nul 2>&1
+findstr /c:"!!!" %windir%\inf\setupapi.dev.log | findstr /i "netkvm" > COM1 2>&1
 
 call :log "QEMU guest agent"
 rem Same method as the Windows Server 2008 image, where the VSS provider
