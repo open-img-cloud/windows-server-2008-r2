@@ -138,6 +138,10 @@ done
 if [[ -z "$ok" ]]; then
   echo "FAIL: the nova get-password password does not open an RDP session"
   grep -v -- "$password" "$work/rdp.log" | tail -n 20
+  # Once more with the TLS details (protocol, OpenSSL error), without
+  # the password in the output.
+  xvfb-run -a xfreerdp /v:"$ip" /u:Administrator /p:"${password}x" /cert:ignore +auth-only /sec:nla \
+    /log-level:DEBUG 2>&1 | grep -i -E 'tls|ssl|openssl|cipher|protocol' | grep -v -- "$password" | tail -n 30 || true
   exit 1
 fi
 echo "ok: the nova get-password password opens an RDP session, a wrong one is refused"
