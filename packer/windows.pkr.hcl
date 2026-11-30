@@ -7,7 +7,8 @@
 #   Windows Setup (autounattend.xml.pkrtpl, VirtIO drivers staged from the
 #   CD) -> first logon registers setup\oic\setup.cmd as a startup task ->
 #   servicing stack, SHA-2 support, servicing stack, January 2020 rollup
-#   (one reboot each) -> QEMU guest agent and Cloudbase-Init -> cleanup ->
+#   (one reboot each) -> VirtIO drivers (SHA-2 signed, so after KB4474419),
+#   QEMU guest agent and Cloudbase-Init -> cleanup ->
 #   sysprep /generalize /oobe /shutdown.
 # Packer waits for the VM to power off, then compresses the disk.
 # Progress is written to the first serial port (serial_log).
