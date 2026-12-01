@@ -88,7 +88,7 @@ echo "host CPU: $(sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo | head -
 "$qemu_binary" "${machine[@]}" -accel kvm -cpu host -smp 2 -m 4096 \
   -drive "file=$work/disk.qcow2,if=virtio,discard=unmap" \
   -drive "file=$work/config-2.iso,media=cdrom,readonly=on" \
-  -nic user,model=virtio-net-pci \
+  -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:13389-:3389 \
   -device virtio-serial-pci \
   -chardev "socket,path=$work/qga.sock,server=on,wait=off,id=qga0" \
   -device virtserialport,chardev=qga0,name=org.qemu.guest_agent.0 \
@@ -275,5 +275,36 @@ while time.time() < deadline:
 else:
     sys.exit(f"FAIL: {step} (C: is {out!r} GB on a 60 GB disk)")
 print(f"ok: C: is {out} GB on a 60 GB disk")
+
+# Remote Desktop over TLS with the default settings of OpenSSL 3 (no SHA-1
+# signature): needs the SHA-256 certificate of rdp-certificate.cmd, made by
+# Cloudbase-Init after the password.
+import ssl, struct
+step = "Remote Desktop TLS with the default OpenSSL settings"
+neg = struct.pack("<BBHI", 1, 0, 8, 3)
+x224 = bytes([6 + len(neg), 0xE0, 0, 0, 0, 0, 0]) + neg
+tpkt = struct.pack(">BBH", 3, 0, 4 + len(x224)) + x224
+error = None
+for _ in range(18):
+    try:
+        with socket.create_connection(("127.0.0.1", 13389), timeout=15) as s:
+            s.sendall(tpkt)
+            s.recv(64)
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
+            with ctx.wrap_socket(s) as t:
+                der = t.getpeercert(binary_form=True)
+                tls = f"{t.version()} {t.cipher()[0]}"
+        sig = subprocess.run(["openssl", "x509", "-inform", "DER", "-noout", "-text"], input=der,
+                             capture_output=True).stdout.decode()
+        sig = next((l.split(":", 1)[1].strip() for l in sig.splitlines() if "Signature Algorithm" in l), "?")
+        print(f"ok: Remote Desktop TLS: {tls}, certificate signed with {sig}")
+        break
+    except (OSError, ssl.SSLError) as e:
+        error = e
+        time.sleep(10)
+else:
+    print(run("cmd.exe", "/c", r"type %windir%\Temp\oic-rdp-certificate.log") or "(no oic-rdp-certificate.log)")
+    sys.exit(f"FAIL: {step} ({type(error).__name__}: {error})")
 PY
 echo "smoke test passed"

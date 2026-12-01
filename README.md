@@ -26,7 +26,13 @@ One compressed, sysprepped `qcow2` per build:
   (KB4536952), then the January 2020 monthly rollup (KB4534310);
 - Remote Desktop over TLS 1.1 and 1.2 (Schannel server side enabled; the
   RDP support of KB3080079 is in the rollup): current clients refuse a
-  TLS 1.0 handshake;
+  TLS 1.0 handshake. At first boot each instance makes its own Remote
+  Desktop key and a certificate signed with SHA-256 (the one Windows makes
+  is signed with SHA-1, and OpenSSL 3 clients such as FreeRDP could not
+  connect);
+- Cloudbase-Init runs with `OPENSSL_ia32cap=~0x0`: its OpenSSL 1.0.2d
+  crashes in the SHA-1 code for the CPU SHA extensions, before posting the
+  password;
 - PowerShell 2.0 and WinRM 2.0 (built in);
 - VirtIO drivers for 2008 R2 (storage virtio-blk and virtio-scsi, network,
   balloon, serial, RNG, pvpanic) and the QEMU guest agent (without VSS);

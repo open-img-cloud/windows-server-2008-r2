@@ -131,6 +131,9 @@ reg query "HKLM\SYSTEM\CurrentControlSet\Services\cloudbase-init" /v ImagePath >
   call :fail "no cloudbase-init service key" & goto :eof
 )
 reg add "HKLM\SYSTEM\CurrentControlSet\Services\cloudbase-init" /v Environment /t REG_MULTI_SZ /d "OPENSSL_ia32cap=~0x0" /f >nul || (call :fail "OPENSSL_ia32cap for the cloudbase-init service" & goto :eof)
+rem SHA-256 Remote Desktop certificate, made on each instance (see the script).
+if not exist "%CBI%\LocalScripts" mkdir "%CBI%\LocalScripts"
+copy /y C:\oic\rdp-certificate.cmd "%CBI%\LocalScripts\rdp-certificate.cmd" >nul || (call :fail "rdp-certificate.cmd in LocalScripts" & goto :eof)
 
 call :log "image settings"
 rem Remote Desktop, ping, no hibernation, high performance power plan.
