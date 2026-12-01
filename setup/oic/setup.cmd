@@ -126,7 +126,10 @@ rem violation) on hosts that have them: the service dies right after setting
 rem the password, before posting it. OPENSSL_ia32cap=~0x0 keeps the basic CPU
 rem features (AES-NI) and turns off the extended ones, SHA included, for the
 rem service only.
-sc qc cloudbase-init >nul 2>&1 || (call :fail "cloudbase-init service not found" & goto :eof)
+reg query "HKLM\SYSTEM\CurrentControlSet\Services\cloudbase-init" /v ImagePath > COM1 2>&1 || (
+  reg query HKLM\SYSTEM\CurrentControlSet\Services /s /f cloudbase /d > COM1 2>&1
+  call :fail "no cloudbase-init service key" & goto :eof
+)
 reg add "HKLM\SYSTEM\CurrentControlSet\Services\cloudbase-init" /v Environment /t REG_MULTI_SZ /d "OPENSSL_ia32cap=~0x0" /f >nul || (call :fail "OPENSSL_ia32cap for the cloudbase-init service" & goto :eof)
 
 call :log "image settings"
