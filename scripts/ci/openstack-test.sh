@@ -147,24 +147,34 @@ if [[ -z "$ok" ]]; then
   xvfb-run -a xfreerdp /v:"$ip" /u:Administrator /p:"${password}x" /cert:ignore +auth-only /sec:nla \
     /log-level:DEBUG 2>&1 | grep -i -E 'tls|ssl|openssl|cipher|protocol' | grep -v -- "$password" | tail -n 30 || true
   # The TLS handshake of the RDP listener on its own: X.224 negotiation
-  # (TLS and CredSSP requested), then TLS with the default OpenSSL settings
-  # and with everything allowed (TLS 1.0, security level 0).
+  # (TLS and CredSSP requested), then TLS with several client settings.
   python3 - "$ip" <<'PY' || true
 import socket, ssl, struct, sys
 ip = sys.argv[1]
 neg = struct.pack("<BBHI", 1, 0, 8, 3)
 x224 = bytes([6 + len(neg), 0xE0, 0, 0, 0, 0, 0]) + neg
 tpkt = struct.pack(">BBH", 3, 0, 4 + len(x224)) + x224
-for label, relaxed in (("default", False), ("relaxed", True)):
+# Which part fails: the cipher choice, or the SHA-1 signature of the
+# ECDHE key exchange (refused by OpenSSL 3 from security level 1).
+probes = (
+    ("python default", None),
+    ("OpenSSL DEFAULT (like FreeRDP)", "DEFAULT"),
+    ("ECDHE-RSA-AES128-SHA, level 1", "ECDHE-RSA-AES128-SHA:@SECLEVEL=1"),
+    ("ECDHE-RSA-AES128-SHA, level 0", "ECDHE-RSA-AES128-SHA:@SECLEVEL=0"),
+    ("AES128-SHA256 only, level 2", "AES128-SHA256:@SECLEVEL=2"),
+    ("everything, level 0", "ALL:@SECLEVEL=0"),
+)
+for label, ciphers in probes:
     s = socket.create_connection((ip, 3389), timeout=15)
     s.sendall(tpkt)
     cc = s.recv(64)
     sel = struct.unpack("<I", cc[15:19])[0] if len(cc) >= 19 and cc[11] == 2 else None
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
-    if relaxed:
+    ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+    if ciphers:
         ctx.minimum_version = ssl.TLSVersion.TLSv1
-        ctx.set_ciphers("ALL:@SECLEVEL=0")
+        ctx.set_ciphers(ciphers)
     try:
         t = ctx.wrap_socket(s)
         print(f"tls probe {label}: selected protocol {sel}, {t.version()} {t.cipher()[0]}")

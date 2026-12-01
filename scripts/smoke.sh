@@ -237,8 +237,15 @@ def logon(candidate):
     password is alphanumeric (Cloudbase-Init), no quoting issue."""
     task = "oic-logon-check"
     run("schtasks.exe", "/delete", "/tn", task, "/f")
-    out = run("schtasks.exe", "/create", "/tn", task, "/tr", r"C:\Windows\System32\whoami.exe",
-              "/sc", "onstart", "/ru", "Administrator", "/rp", candidate, "/f", wait=300)
+    # No exit code: the guest agent did not run or finish schtasks (seen once
+    # on Datacenter, right after Cloudbase-Init stopped): try again.
+    for attempt in range(3):
+        out = run("schtasks.exe", "/create", "/tn", task, "/tr", r"C:\Windows\System32\whoami.exe",
+                  "/sc", "onstart", "/ru", "Administrator", "/rp", candidate, "/f", wait=300)
+        if last.get("exitcode") is not None:
+            break
+        print(f"note: schtasks /create got no exit code from the guest agent (attempt {attempt + 1})")
+        time.sleep(30)
     # schtasks writes its errors to stdout or stderr depending on the case.
     created = f"{last.get('exitcode')} {out or ''} {last.get('err', '')}".strip()
     run("schtasks.exe", "/query", "/tn", task)
