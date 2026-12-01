@@ -92,15 +92,18 @@ fi
 deadline=$(( $(date +%s) + boot_timeout_min * 60 ))
 started=$(date +%s)
 
-# Cloudbase-Init logs to COM1, which Nova keeps as the console log.
-until openstack console log show "$tag" 2>/dev/null | grep -q "Setting hostname: $tag"; do
-  (( $(date +%s) < deadline )) || { echo "FAIL: the hostname from the metadata server was never set"; exit 1; }
-  sleep 20
-done
-echo "ok: hostname $tag from the Nova metadata server after $(( $(date +%s) - started )) s"
-
+# Cloudbase-Init logs to COM1, which Nova keeps as the console log. The
+# hostname line is written just before the reboot it asks for, and Nova
+# has been seen to miss it: the password from the metadata server is the
+# gate, the hostname line a check made on the way (the boot test checks the
+# hostname itself).
+hostname_seen=""
 enc=""
 until [[ -n "$enc" ]]; do
+  if [[ -z "$hostname_seen" ]] && openstack console log show "$tag" 2>/dev/null | grep -q "Setting hostname: $tag"; then
+    hostname_seen=1
+    echo "ok: hostname $tag from the Nova metadata server after $(( $(date +%s) - started )) s"
+  fi
   enc=$(python3 - "$tag" <<'PY'
 import sys, openstack
 conn = openstack.connect()
@@ -111,6 +114,7 @@ PY
   (( $(date +%s) < deadline )) || { echo "FAIL: no password stored for nova get-password"; exit 1; }
   sleep 20
 done
+[[ -n "$hostname_seen" ]] || echo "note: no 'Setting hostname: $tag' line in the Nova console log"
 password=$(printf '%s' "$enc" | base64 -d \
   | openssl pkeyutl -decrypt -inkey "$work/key" -pkeyopt rsa_padding_mode:pkcs1)
 echo "::add-mask::$password"

@@ -208,6 +208,11 @@ if not os.path.exists(password_file):
     print(run("cmd.exe", "/c", "netstat -ano | findstr 169.254") or "(none)")
     print("--- guest: Cloudbase-Init processes ---")
     print(run("cmd.exe", "/c", "tasklist /v | findstr /i \"python cloudbase\"") or "(none)")
+    # A native crash leaves an Application Error (1000) with the faulting
+    # module, or a .NET/WER entry (1026, 1001).
+    print("--- guest: application crash events ---")
+    print(run("wevtutil.exe", "qe", "Application", "/q:*[System[(EventID=1000 or EventID=1001 or EventID=1026)]]",
+              "/f:text", "/c:4", "/rd:true") or "(none)")
     sys.exit(f"FAIL: {step}")
 with open(password_file, "rb") as f:
     encrypted = base64.b64decode(f.read())
