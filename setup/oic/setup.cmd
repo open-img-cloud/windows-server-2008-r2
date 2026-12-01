@@ -120,6 +120,14 @@ copy /y C:\oic\cloudbase-init.conf "%CBI%\conf\cloudbase-init.conf" >nul
 copy /y C:\oic\cloudbase-init-unattend.conf "%CBI%\conf\cloudbase-init-unattend.conf" >nul
 copy /y C:\oic\Unattend.xml "%CBI%\conf\Unattend.xml" >nul
 if not exist "%CBI%\Python\Scripts\cloudbase-init.exe" call :fail "cloudbase-init.exe not found" & goto :eof
+rem The OpenSSL 1.0.2d of Cloudbase-Init (libeay32.dll) crashes in its SHA-1
+rem code for the CPU SHA extensions (sha1_block_data_order_shaext, access
+rem violation) on hosts that have them: the service dies right after setting
+rem the password, before posting it. OPENSSL_ia32cap=~0x0 keeps the basic CPU
+rem features (AES-NI) and turns off the extended ones, SHA included, for the
+rem service only.
+sc qc cloudbase-init >nul 2>&1 || (call :fail "cloudbase-init service not found" & goto :eof)
+reg add "HKLM\SYSTEM\CurrentControlSet\Services\cloudbase-init" /v Environment /t REG_MULTI_SZ /d "OPENSSL_ia32cap=~0x0" /f >nul || (call :fail "OPENSSL_ia32cap for the cloudbase-init service" & goto :eof)
 
 call :log "image settings"
 rem Remote Desktop, ping, no hibernation, high performance power plan.

@@ -146,6 +146,33 @@ if [[ -z "$ok" ]]; then
   # the password in the output.
   xvfb-run -a xfreerdp /v:"$ip" /u:Administrator /p:"${password}x" /cert:ignore +auth-only /sec:nla \
     /log-level:DEBUG 2>&1 | grep -i -E 'tls|ssl|openssl|cipher|protocol' | grep -v -- "$password" | tail -n 30 || true
+  # The TLS handshake of the RDP listener on its own: X.224 negotiation
+  # (TLS and CredSSP requested), then TLS with the default OpenSSL settings
+  # and with everything allowed (TLS 1.0, security level 0).
+  python3 - "$ip" <<'PY' || true
+import socket, ssl, struct, sys
+ip = sys.argv[1]
+neg = struct.pack("<BBHI", 1, 0, 8, 3)
+x224 = bytes([6 + len(neg), 0xE0, 0, 0, 0, 0, 0]) + neg
+tpkt = struct.pack(">BBH", 3, 0, 4 + len(x224)) + x224
+for label, relaxed in (("default", False), ("relaxed", True)):
+    s = socket.create_connection((ip, 3389), timeout=15)
+    s.sendall(tpkt)
+    cc = s.recv(64)
+    sel = struct.unpack("<I", cc[15:19])[0] if len(cc) >= 19 and cc[11] == 2 else None
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
+    if relaxed:
+        ctx.minimum_version = ssl.TLSVersion.TLSv1
+        ctx.set_ciphers("ALL:@SECLEVEL=0")
+    try:
+        t = ctx.wrap_socket(s)
+        print(f"tls probe {label}: selected protocol {sel}, {t.version()} {t.cipher()[0]}")
+        t.close()
+    except Exception as e:
+        print(f"tls probe {label}: selected protocol {sel}, {type(e).__name__}: {e}")
+        s.close()
+PY
   exit 1
 fi
 echo "ok: the nova get-password password opens an RDP session, a wrong one is refused"

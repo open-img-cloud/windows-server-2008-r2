@@ -80,6 +80,11 @@ xorriso -as mkisofs -quiet -V config-2 -J -r -o "$work/config-2.iso" "$work/cd"
 
 machine=(-machine pc)
 
+# -cpu host: the guest sees the CPU of the runner. The SHA extensions are
+# what used to crash the OpenSSL of Cloudbase-Init (see setup.cmd).
+echo "host CPU: $(sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo | head -n 1);" \
+  "SHA extensions: $(grep -qw sha_ni /proc/cpuinfo && echo yes || echo no)"
+
 "$qemu_binary" "${machine[@]}" -accel kvm -cpu host -smp 2 -m 4096 \
   -drive "file=$work/disk.qcow2,if=virtio,discard=unmap" \
   -drive "file=$work/config-2.iso,media=cdrom,readonly=on" \
