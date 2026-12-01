@@ -52,7 +52,7 @@ cleanup() {
   # On failure, the end of the serial console (Cloudbase-Init logs there).
   if [ "$status" -ne 0 ] && [ -s "$work/serial.log" ]; then
     echo "--- last lines of the serial console ---"
-    tail -n 40 "$work/serial.log" | tr -d '\r'
+    tail -n 80 "$work/serial.log" | tr -d '\r'
   fi
   rm -rf "$work"
 }
@@ -177,6 +177,13 @@ print(f"ok: guest agent answers after {int(time.time() - start)} s")
 info = call("guest-get-osinfo") or {}
 print(f"ok: {info.get('pretty-name', '?')} ({info.get('kernel-version', '?')})")
 
+# Debug logs for the Cloudbase-Init run after the hostname reboot (on the
+# overlay only, the image keeps debug=false): the serial console then shows
+# where a run stops.
+conf = r"C:\Program Files\Cloudbase Solutions\Cloudbase-Init\conf\cloudbase-init.conf"
+run("powershell.exe", "-NoProfile", "-Command",
+    f"(Get-Content '{conf}') -replace '^debug=false','debug=true' | Set-Content '{conf}'")
+
 # Cloudbase-Init sets the hostname, then reboots the instance: wait for it.
 step = "hostname from the metadata server"
 while time.time() < deadline:
@@ -195,6 +202,12 @@ password_file = os.path.join(work, "password.b64")
 while time.time() < deadline and not os.path.exists(password_file):
     time.sleep(10)
 if not os.path.exists(password_file):
+    # What the guest is doing: connections to the metadata address and the
+    # Cloudbase-Init processes.
+    print("--- guest: connections to 169.254.169.254 ---")
+    print(run("cmd.exe", "/c", "netstat -ano | findstr 169.254") or "(none)")
+    print("--- guest: Cloudbase-Init processes ---")
+    print(run("cmd.exe", "/c", "tasklist /v | findstr /i \"python cloudbase\"") or "(none)")
     sys.exit(f"FAIL: {step}")
 with open(password_file, "rb") as f:
     encrypted = base64.b64decode(f.read())
