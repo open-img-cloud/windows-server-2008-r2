@@ -52,7 +52,7 @@ cleanup() {
   # On failure, the end of the serial console (Cloudbase-Init logs there).
   if [ "$status" -ne 0 ] && [ -s "$work/serial.log" ]; then
     echo "--- last lines of the serial console ---"
-    tail -n 40 "$work/serial.log" | tr -d '\r'
+    tail -n 80 "$work/serial.log" | tr -d '\r'
   fi
   rm -rf "$work"
 }
@@ -80,10 +80,15 @@ xorriso -as mkisofs -quiet -V config-2 -J -r -o "$work/config-2.iso" "$work/cd"
 
 machine=(-machine pc)
 
+# -cpu host: the guest sees the CPU of the runner. The SHA extensions are
+# what used to crash the OpenSSL of Cloudbase-Init (see setup.cmd).
+echo "host CPU: $(sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo | head -n 1);" \
+  "SHA extensions: $(grep -qw sha_ni /proc/cpuinfo && echo yes || echo no)"
+
 "$qemu_binary" "${machine[@]}" -accel kvm -cpu host -smp 2 -m 4096 \
   -drive "file=$work/disk.qcow2,if=virtio,discard=unmap" \
   -drive "file=$work/config-2.iso,media=cdrom,readonly=on" \
-  -nic user,model=virtio-net-pci \
+  -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:13389-:3389 \
   -device virtio-serial-pci \
   -chardev "socket,path=$work/qga.sock,server=on,wait=off,id=qga0" \
   -device virtserialport,chardev=qga0,name=org.qemu.guest_agent.0 \
@@ -177,6 +182,13 @@ print(f"ok: guest agent answers after {int(time.time() - start)} s")
 info = call("guest-get-osinfo") or {}
 print(f"ok: {info.get('pretty-name', '?')} ({info.get('kernel-version', '?')})")
 
+# Debug logs for the Cloudbase-Init run after the hostname reboot (on the
+# overlay only, the image keeps debug=false): the serial console then shows
+# where a run stops.
+conf = r"C:\Program Files\Cloudbase Solutions\Cloudbase-Init\conf\cloudbase-init.conf"
+run("powershell.exe", "-NoProfile", "-Command",
+    f"(Get-Content '{conf}') -replace '^debug=false','debug=true' | Set-Content '{conf}'")
+
 # Cloudbase-Init sets the hostname, then reboots the instance: wait for it.
 step = "hostname from the metadata server"
 while time.time() < deadline:
@@ -195,6 +207,17 @@ password_file = os.path.join(work, "password.b64")
 while time.time() < deadline and not os.path.exists(password_file):
     time.sleep(10)
 if not os.path.exists(password_file):
+    # What the guest is doing: connections to the metadata address and the
+    # Cloudbase-Init processes.
+    print("--- guest: connections to 169.254.169.254 ---")
+    print(run("cmd.exe", "/c", "netstat -ano | findstr 169.254") or "(none)")
+    print("--- guest: Cloudbase-Init processes ---")
+    print(run("cmd.exe", "/c", "tasklist /v | findstr /i \"python cloudbase\"") or "(none)")
+    # A native crash leaves an Application Error (1000) with the faulting
+    # module, or a .NET/WER entry (1026, 1001).
+    print("--- guest: application crash events ---")
+    print(run("wevtutil.exe", "qe", "Application", "/q:*[System[(EventID=1000 or EventID=1001 or EventID=1026)]]",
+              "/f:text", "/c:4", "/rd:true") or "(none)")
     sys.exit(f"FAIL: {step}")
 with open(password_file, "rb") as f:
     encrypted = base64.b64decode(f.read())
@@ -214,8 +237,15 @@ def logon(candidate):
     password is alphanumeric (Cloudbase-Init), no quoting issue."""
     task = "oic-logon-check"
     run("schtasks.exe", "/delete", "/tn", task, "/f")
-    out = run("schtasks.exe", "/create", "/tn", task, "/tr", r"C:\Windows\System32\whoami.exe",
-              "/sc", "onstart", "/ru", "Administrator", "/rp", candidate, "/f", wait=300)
+    # No exit code: the guest agent did not run or finish schtasks (seen once
+    # on Datacenter, right after Cloudbase-Init stopped): try again.
+    for attempt in range(3):
+        out = run("schtasks.exe", "/create", "/tn", task, "/tr", r"C:\Windows\System32\whoami.exe",
+                  "/sc", "onstart", "/ru", "Administrator", "/rp", candidate, "/f", wait=300)
+        if last.get("exitcode") is not None:
+            break
+        print(f"note: schtasks /create got no exit code from the guest agent (attempt {attempt + 1})")
+        time.sleep(30)
     # schtasks writes its errors to stdout or stderr depending on the case.
     created = f"{last.get('exitcode')} {out or ''} {last.get('err', '')}".strip()
     run("schtasks.exe", "/query", "/tn", task)
@@ -245,5 +275,36 @@ while time.time() < deadline:
 else:
     sys.exit(f"FAIL: {step} (C: is {out!r} GB on a 60 GB disk)")
 print(f"ok: C: is {out} GB on a 60 GB disk")
+
+# Remote Desktop over TLS with the default settings of OpenSSL 3 (no SHA-1
+# signature): needs the SHA-256 certificate of rdp-certificate.cmd, made by
+# Cloudbase-Init after the password.
+import ssl, struct
+step = "Remote Desktop TLS with the default OpenSSL settings"
+neg = struct.pack("<BBHI", 1, 0, 8, 3)
+x224 = bytes([6 + len(neg), 0xE0, 0, 0, 0, 0, 0]) + neg
+tpkt = struct.pack(">BBH", 3, 0, 4 + len(x224)) + x224
+error = None
+for _ in range(18):
+    try:
+        with socket.create_connection(("127.0.0.1", 13389), timeout=15) as s:
+            s.sendall(tpkt)
+            s.recv(64)
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
+            with ctx.wrap_socket(s) as t:
+                der = t.getpeercert(binary_form=True)
+                tls = f"{t.version()} {t.cipher()[0]}"
+        sig = subprocess.run(["openssl", "x509", "-inform", "DER", "-noout", "-text"], input=der,
+                             capture_output=True).stdout.decode()
+        sig = next((l.split(":", 1)[1].strip() for l in sig.splitlines() if "Signature Algorithm" in l), "?")
+        print(f"ok: Remote Desktop TLS: {tls}, certificate signed with {sig}")
+        break
+    except (OSError, ssl.SSLError) as e:
+        error = e
+        time.sleep(10)
+else:
+    print(run("cmd.exe", "/c", r"type %windir%\Temp\oic-rdp-certificate.log") or "(no oic-rdp-certificate.log)")
+    sys.exit(f"FAIL: {step} ({type(error).__name__}: {error})")
 PY
 echo "smoke test passed"

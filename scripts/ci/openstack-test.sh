@@ -92,15 +92,18 @@ fi
 deadline=$(( $(date +%s) + boot_timeout_min * 60 ))
 started=$(date +%s)
 
-# Cloudbase-Init logs to COM1, which Nova keeps as the console log.
-until openstack console log show "$tag" 2>/dev/null | grep -q "Setting hostname: $tag"; do
-  (( $(date +%s) < deadline )) || { echo "FAIL: the hostname from the metadata server was never set"; exit 1; }
-  sleep 20
-done
-echo "ok: hostname $tag from the Nova metadata server after $(( $(date +%s) - started )) s"
-
+# Cloudbase-Init logs to COM1, which Nova keeps as the console log. The
+# hostname line is written just before the reboot it asks for, and Nova
+# has been seen to miss it: the password from the metadata server is the
+# gate, the hostname line a check made on the way (the boot test checks the
+# hostname itself).
+hostname_seen=""
 enc=""
 until [[ -n "$enc" ]]; do
+  if [[ -z "$hostname_seen" ]] && openstack console log show "$tag" 2>/dev/null | grep -q "Setting hostname: $tag"; then
+    hostname_seen=1
+    echo "ok: hostname $tag from the Nova metadata server after $(( $(date +%s) - started )) s"
+  fi
   enc=$(python3 - "$tag" <<'PY'
 import sys, openstack
 conn = openstack.connect()
@@ -111,6 +114,7 @@ PY
   (( $(date +%s) < deadline )) || { echo "FAIL: no password stored for nova get-password"; exit 1; }
   sleep 20
 done
+[[ -n "$hostname_seen" ]] || echo "note: no 'Setting hostname: $tag' line in the Nova console log"
 password=$(printf '%s' "$enc" | base64 -d \
   | openssl pkeyutl -decrypt -inkey "$work/key" -pkeyopt rsa_padding_mode:pkcs1)
 echo "::add-mask::$password"
@@ -138,6 +142,47 @@ done
 if [[ -z "$ok" ]]; then
   echo "FAIL: the nova get-password password does not open an RDP session"
   grep -v -- "$password" "$work/rdp.log" | tail -n 20
+  # Once more with the TLS details (protocol, OpenSSL error), without
+  # the password in the output.
+  xvfb-run -a xfreerdp /v:"$ip" /u:Administrator /p:"${password}x" /cert:ignore +auth-only /sec:nla \
+    /log-level:DEBUG 2>&1 | grep -i -E 'tls|ssl|openssl|cipher|protocol' | grep -v -- "$password" | tail -n 30 || true
+  # The TLS handshake of the RDP listener on its own: X.224 negotiation
+  # (TLS and CredSSP requested), then TLS with several client settings.
+  python3 - "$ip" <<'PY' || true
+import socket, ssl, struct, sys
+ip = sys.argv[1]
+neg = struct.pack("<BBHI", 1, 0, 8, 3)
+x224 = bytes([6 + len(neg), 0xE0, 0, 0, 0, 0, 0]) + neg
+tpkt = struct.pack(">BBH", 3, 0, 4 + len(x224)) + x224
+# Which part fails: the cipher choice, or the SHA-1 signature of the
+# ECDHE key exchange (refused by OpenSSL 3 from security level 1).
+probes = (
+    ("python default", None),
+    ("OpenSSL DEFAULT (like FreeRDP)", "DEFAULT"),
+    ("ECDHE-RSA-AES128-SHA, level 1", "ECDHE-RSA-AES128-SHA:@SECLEVEL=1"),
+    ("ECDHE-RSA-AES128-SHA, level 0", "ECDHE-RSA-AES128-SHA:@SECLEVEL=0"),
+    ("AES128-SHA256 only, level 2", "AES128-SHA256:@SECLEVEL=2"),
+    ("everything, level 0", "ALL:@SECLEVEL=0"),
+)
+for label, ciphers in probes:
+    s = socket.create_connection((ip, 3389), timeout=15)
+    s.sendall(tpkt)
+    cc = s.recv(64)
+    sel = struct.unpack("<I", cc[15:19])[0] if len(cc) >= 19 and cc[11] == 2 else None
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
+    ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+    if ciphers:
+        ctx.minimum_version = ssl.TLSVersion.TLSv1
+        ctx.set_ciphers(ciphers)
+    try:
+        t = ctx.wrap_socket(s)
+        print(f"tls probe {label}: selected protocol {sel}, {t.version()} {t.cipher()[0]}")
+        t.close()
+    except Exception as e:
+        print(f"tls probe {label}: selected protocol {sel}, {type(e).__name__}: {e}")
+        s.close()
+PY
   exit 1
 fi
 echo "ok: the nova get-password password opens an RDP session, a wrong one is refused"

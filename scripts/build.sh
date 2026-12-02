@@ -104,13 +104,25 @@ cp "$(pick 'qemu-ga-x64-100.0.0.0-3.el7ev.msi')" "$setup/msi/qemu-ga-x86_64.msi"
 chmod -R u+w "$setup"
 [ -f "$setup/drivers/viostor/viostor.inf" ] || { echo "no 2k8R2 viostor driver in $virtio" >&2; exit 1; }
 
-# Red Hat signing certificate of the drivers: trusted in the guest before
+# Red Hat signing certificates of the drivers: trusted in the guest before
 # pnputil runs, otherwise Windows asks whether to trust the publisher and
-# the setup task, which has no console, waits forever.
+# the setup task, which has no console, waits forever (or, with no UI, the
+# package is refused). The 2k8R2 catalogs of virtio-win 0.1.221 use two
+# Red Hat certificates: every distinct one is kept.
 mkdir -p "$setup/oic"
-openssl pkcs7 -inform DER -in "$setup/drivers/viostor/viostor.cat" -print_certs |
-  awk '/^subject=.*Red Hat/{p=1} p{print} p&&/END CERTIFICATE/{exit}' > "$setup/oic/redhat.cer"
-grep -q 'BEGIN CERTIFICATE' "$setup/oic/redhat.cer" || { echo "no Red Hat certificate in viostor.cat" >&2; exit 1; }
+n=0
+declare -A seen=()
+for cat in "$setup"/drivers/*/*.cat; do
+  pem=$(openssl pkcs7 -inform DER -in "$cat" -print_certs |
+    awk '/^subject=.*Red Hat/{p=1} p{print} p&&/END CERTIFICATE/{exit}')
+  [ -n "$pem" ] || { echo "no Red Hat certificate in $cat" >&2; exit 1; }
+  fp=$(printf '%s\n' "$pem" | openssl x509 -noout -fingerprint -sha256)
+  [ -n "${seen[$fp]:-}" ] && continue
+  seen[$fp]=1
+  n=$((n + 1))
+  printf '%s\n' "$pem" | openssl x509 > "$setup/oic/redhat-$n.cer"
+done
+echo "Red Hat certificates: $n"
 
 # In-guest scripts; cmd.exe wants CRLF line endings.
 cp -R "$repo_root/setup/oic/." "$setup/oic/"

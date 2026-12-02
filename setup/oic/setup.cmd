@@ -32,8 +32,12 @@ certutil -addstore -f Root C:\oic\verisign-g5-root.cer >nul
 call :check %errorlevel% "VeriSign G5 root" || goto :eof
 certutil -addstore -f Root C:\oic\thawte-timestamping-root.cer >nul
 call :check %errorlevel% "Thawte timestamping root" || goto :eof
-certutil -addstore -f TrustedPublisher C:\oic\redhat.cer >nul
-call :check %errorlevel% "Red Hat certificate" || goto :eof
+rem The 2k8R2 packages are signed with two Red Hat certificates (one under
+rem DigiCert, one under VeriSign G5): both are trusted, a package whose
+rem publisher is not is refused (0xE0000242, "signer is unknown").
+for %%c in (C:\oic\redhat-*.cer) do (
+  certutil -addstore -f TrustedPublisher %%c >nul || (call :fail "Red Hat certificate %%~nc" & goto :eof)
+)
 rem pnputil writes to the console only: the errors of setupapi.dev.log
 rem (ANSI) go to COM1 instead.
 for %%v in (Balloon\balloon vioserial\vioser viorng\viorng pvpanic\pvpanic vioscsi\vioscsi) do (
@@ -41,6 +45,9 @@ for %%v in (Balloon\balloon vioserial\vioser viorng\viorng pvpanic\pvpanic viosc
   call :log "pnputil %%v"
 )
 findstr /c:"!!!" %windir%\inf\setupapi.dev.log > COM1 2>&1
+rem A package left out of the driver store leaves its device without a
+rem driver after sysprep (no guest agent without vioser).
+findstr /c:"Failed to stage driver package" %windir%\inf\setupapi.dev.log >nul && (call :fail "a VirtIO driver package was refused, see the setupapi errors above" & goto :eof)
 rem A driver bound to a device can leave a reboot pending, which the
 rem updates below do not like (exit code 3017).
 call :next 2
@@ -113,11 +120,33 @@ copy /y C:\oic\cloudbase-init.conf "%CBI%\conf\cloudbase-init.conf" >nul
 copy /y C:\oic\cloudbase-init-unattend.conf "%CBI%\conf\cloudbase-init-unattend.conf" >nul
 copy /y C:\oic\Unattend.xml "%CBI%\conf\Unattend.xml" >nul
 if not exist "%CBI%\Python\Scripts\cloudbase-init.exe" call :fail "cloudbase-init.exe not found" & goto :eof
+rem The OpenSSL 1.0.2d of Cloudbase-Init (libeay32.dll) crashes in its SHA-1
+rem code for the CPU SHA extensions (sha1_block_data_order_shaext, access
+rem violation) on hosts that have them: the service dies right after setting
+rem the password, before posting it. OPENSSL_ia32cap=~0x0 keeps the basic CPU
+rem features (AES-NI) and turns off the extended ones, SHA included, for the
+rem service only.
+reg query "HKLM\SYSTEM\CurrentControlSet\Services\cloudbase-init" /v ImagePath > COM1 2>&1 || (
+  reg query HKLM\SYSTEM\CurrentControlSet\Services /s /f cloudbase /d > COM1 2>&1
+  call :fail "no cloudbase-init service key" & goto :eof
+)
+reg add "HKLM\SYSTEM\CurrentControlSet\Services\cloudbase-init" /v Environment /t REG_MULTI_SZ /d "OPENSSL_ia32cap=~0x0" /f >nul || (call :fail "OPENSSL_ia32cap for the cloudbase-init service" & goto :eof)
+rem SHA-256 Remote Desktop certificate, made on each instance (see the script).
+if not exist "%CBI%\LocalScripts" mkdir "%CBI%\LocalScripts"
+copy /y C:\oic\rdp-certificate.cmd "%CBI%\LocalScripts\rdp-certificate.cmd" >nul || (call :fail "rdp-certificate.cmd in LocalScripts" & goto :eof)
 
 call :log "image settings"
 rem Remote Desktop, ping, no hibernation, high performance power plan.
 reg add "HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server" /v fDenyTSConnections /t REG_DWORD /d 0 /f >nul
 netsh advfirewall firewall set rule group="remote desktop" new enable=yes >nul
+rem TLS 1.1 and 1.2 for the server side of Schannel, set explicitly: Remote
+rem Desktop supports them since KB3080079 (in the January 2020 rollup), and
+rem current clients (OpenSSL 3, recent Windows) refuse a TLS 1.0 handshake.
+rem TLS 1.0 stays on for older clients.
+for %%t in ("TLS 1.1" "TLS 1.2") do (
+  reg add "HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\%%~t\Server" /v Enabled /t REG_DWORD /d 1 /f >nul
+  reg add "HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\%%~t\Server" /v DisabledByDefault /t REG_DWORD /d 0 /f >nul
+)
 netsh advfirewall firewall add rule name="ICMPv4 echo request" protocol=icmpv4:8,any dir=in action=allow >nul
 powercfg -h off
 powercfg -setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c
