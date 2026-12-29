@@ -2,7 +2,7 @@
 # fetches the DVD and the packages pinned in iso.sha256 and deps.sha256 from
 # the project's private ISO vault, builds with scripts/build.sh, checks the
 # in-guest log, boots the image once with scripts/smoke.sh, and stores it
-# back in the PRIVATE vault (images/).
+# in the PRIVATE bucket windows-server-2008-r2.
 #
 # Nothing is published, and the image is never a workflow artifact (anyone
 # signed in to GitHub can download the artifacts of a public repository):
@@ -18,7 +18,7 @@ on:
         options: [standard, datacenter, enterprise]
         default: standard
       store_image:
-        description: Store the image in the private ISO vault (images/)
+        description: Store the image in the private bucket of this version
         type: boolean
         default: true
 
@@ -103,14 +103,14 @@ jobs:
       - name: Boot test
         run: scripts/smoke.sh "$WORK/output/$NAME/$NAME.qcow2" 40
 
-      - name: Store the image in the private vault
+      - name: Store the image in the private bucket
         if: inputs.store_image
         env:
           OIC_ISO_VAULT_KEY_ID: ${{ secrets.OIC_ISO_VAULT_KEY_ID }}
           OIC_ISO_VAULT_SECRET: ${{ secrets.OIC_ISO_VAULT_SECRET }}
         run: |
           "$RUNNER_TEMP/vault/bin/python" scripts/ci/store-image.py \
-            "$WORK/output/$NAME/$NAME.qcow2" "windows-server-2008-r2/$(date -u +%Y%m%d)-${GITHUB_SHA::7}"
+            "$WORK/output/$NAME/$NAME.qcow2" "$(date -u +%Y%m%d)-${GITHUB_SHA::7}"
 
       - name: Summary
         if: always()
@@ -126,7 +126,7 @@ jobs:
               echo '```'
             fi
             echo
-            echo "Not published: the image only goes to the private ISO vault."
+            echo "Not published: the image only goes to the private bucket windows-server-2008-r2."
           } >> "$GITHUB_STEP_SUMMARY"
 
       # Console screenshots and the in-guest log, to see where a failed

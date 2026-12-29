@@ -1,4 +1,4 @@
-# Manual test of an image stored in the private vault on a real OpenStack
+# Manual test of an image stored in the private bucket on a real OpenStack
 # (Infomaniak Public Cloud, org-level OS_* application credential): Glance
 # upload, Nova metadata, nova get-password and an RDP logon. See
 # scripts/ci/openstack-test.sh. The image is uploaded as a private Glance
@@ -15,7 +15,7 @@ on:
         options: [standard, datacenter]
         default: standard
       build:
-        description: Build folder in the vault (images/windows-server-2008-r2/<build>/)
+        description: Build folder in the private bucket windows-server-2008-r2
         type: string
         required: true
       region:
@@ -34,7 +34,7 @@ jobs:
     concurrency:
       group: openstack-test-${{ inputs.edition }}
     env:
-      KEY: images/windows-server-2008-r2/${{ inputs.build }}/windows-server-2008-r2-${{ inputs.edition }}-bios.qcow2
+      KEY: ${{ inputs.build }}/windows-server-2008-r2-${{ inputs.edition }}-bios.qcow2
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6
 
@@ -46,7 +46,7 @@ jobs:
           "$RUNNER_TEMP/venv/bin/pip" install --quiet boto3 python-openstackclient
           echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
 
-      - name: Fetch the image from the vault
+      - name: Fetch the image from its private bucket
         env:
           OIC_ISO_VAULT_KEY_ID: ${{ secrets.OIC_ISO_VAULT_KEY_ID }}
           OIC_ISO_VAULT_SECRET: ${{ secrets.OIC_ISO_VAULT_SECRET }}
@@ -58,11 +58,11 @@ jobs:
                             aws_access_key_id=os.environ["OIC_ISO_VAULT_KEY_ID"],
                             aws_secret_access_key=os.environ["OIC_ISO_VAULT_SECRET"])
           s3.meta.events.unregister("before-parameter-build.s3", validate_bucket_name)
-          body = s3.get_object(Bucket="c0862b7f7b6849508bbcd74fb00e7fe2:oic-iso-vault", Key=sys.argv[1])["Body"].read()
+          body = s3.get_object(Bucket="c0862b7f7b6849508bbcd74fb00e7fe2:windows-server-2008-r2", Key=sys.argv[1])["Body"].read()
           digest = body.decode().split()[0]
           open(sys.argv[2], "w").write(f"{digest}  {sys.argv[1][:-len('.sha256')]}\n")
           PY
-          python3 scripts/ci/fetch-vault.py "$RUNNER_TEMP/image.sha256" "$RUNNER_TEMP/image"
+          python3 scripts/ci/fetch-vault.py "$RUNNER_TEMP/image.sha256" "$RUNNER_TEMP/image" windows-server-2008-r2
 
       - name: Test on Infomaniak
         env:

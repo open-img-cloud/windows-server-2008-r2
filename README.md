@@ -209,7 +209,7 @@ of the pinned files, and a check that no em dash slipped in.
 with KVM. It fetches the DVD and the packages pinned in `iso.sha256` and
 `deps.sha256` from the project's private ISO vault, builds, checks the
 in-guest log, boots the image once (`scripts/smoke.sh`), and stores the
-image in that private vault. The image is never a workflow artifact, and
+image in another private bucket, `windows-server-2008-r2`. The image is never a workflow artifact, and
 never published.
 
 `.github/workflows/openstack-test.yml` is a manual test of a stored image

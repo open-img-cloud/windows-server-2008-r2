@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Fetches files pinned in a sha256 list from the open-img-cloud ISO vault.
 
-Usage: fetch-vault.py <list.sha256> <output dir>
+Usage: fetch-vault.py <list.sha256> <output dir> [bucket]
 
 Each line of the list is "<sha256>  <key in the vault>"; the file lands in
-<output dir>/<basename of the key>. The vault is a private bucket of another
+<output dir>/<basename of the key>. The default bucket, oic-iso-vault, is a private bucket of another
 Infomaniak project, read with a read-only key (OIC_ISO_VAULT_KEY_ID /
 OIC_ISO_VAULT_SECRET) and addressed as "<project>:<bucket>" (Ceph tenants).
 A file that does not match its pinned sha256 is deleted and the run fails.
@@ -18,9 +18,10 @@ from boto3.s3.transfer import TransferConfig
 from botocore.handlers import validate_bucket_name
 
 ENDPOINT = "https://s3.gva2.infomaniak.cloud"
-BUCKET = "c0862b7f7b6849508bbcd74fb00e7fe2:oic-iso-vault"
+TENANT = "c0862b7f7b6849508bbcd74fb00e7fe2"
 
 listing, outdir = sys.argv[1], sys.argv[2]
+BUCKET = f"{TENANT}:{sys.argv[3] if len(sys.argv) > 3 else 'oic-iso-vault'}"
 os.makedirs(outdir, exist_ok=True)
 s3 = boto3.client(
     "s3",
